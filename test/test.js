@@ -2,6 +2,7 @@ var fdSlicer = require('../');
 var fs = require('fs');
 var crypto = require('crypto');
 var path = require('path');
+var stream = require('stream');
 var streamEqual = require('stream-equal');
 var assert = require('assert');
 var Pend = require('pend');
@@ -260,6 +261,28 @@ describe("FdSlicer", function() {
         slicer.on('close', done);
       });
       rs.destroy();
+    });
+  });
+
+  it("read stream completes when piped through backpressure", function(done) {
+    // regression test for a deadlock on node >= 24.16 (nodejs/node#62557)
+    fs.open(testBlobFile, 'r', function(err, fd) {
+      if (err) return done(err);
+      var slicer = fdSlicer.createFromFd(fd, {autoClose: true});
+      var rs = slicer.createReadStream({start: 0, end: 256 * 1024 + 3000});
+      var bytes = 0;
+      var slow = new stream.Writable({
+        highWaterMark: 1024,
+        write: function(chunk, encoding, callback) {
+          bytes += chunk.length;
+          setTimeout(callback, 0);
+        }
+      });
+      slow.on('finish', function() {
+        assert.strictEqual(bytes, 256 * 1024 + 3000);
+        done();
+      });
+      rs.pipe(slow);
     });
   });
 
